@@ -5,8 +5,11 @@ A Claude Code plugin that generates token-lean architecture maps for any codebas
 ## Install
 
 ```bash
-claude plugin add STRML/cc-codemaps
+claude plugin marketplace add STRML/cc-codemaps
+claude plugin install cc-codemaps@cc-codemaps
 ```
+
+Restart Claude Code (plugins load at session start) and the `update-codemaps` skill becomes available.
 
 ## Usage
 
@@ -14,7 +17,7 @@ claude plugin add STRML/cc-codemaps
 /update-codemaps
 ```
 
-The skill auto-detects your project's language from `CLAUDE.md`, `README.md`, or build system markers (`package.json`, `Cargo.toml`, `go.mod`, `platformio.ini`, `pyproject.toml`), then loads language-specific guidance and generates maps into `codemaps/`.
+`update-codemaps` is a user-invocable skill: run the command above, or just ask Claude to "update the codemaps". It auto-detects your project's language from `CLAUDE.md`, `README.md`, or build system markers (`package.json`, `Cargo.toml`, `go.mod`, `platformio.ini`, `pyproject.toml`), then loads language-specific guidance and generates maps into `codemaps/`.
 
 ## What it generates
 

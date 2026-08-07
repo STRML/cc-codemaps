@@ -95,3 +95,18 @@ After updating codemaps, **suggest** (do not automatically apply) documentation 
 3. Principle: architecture details live in codemaps, constraints and rules live in CLAUDE.md, setup instructions live in README.md.
 
 **Do NOT modify CLAUDE.md or README.md without explicit user approval.** These files are hand-curated and authoritative. Codemaps are generated derivatives. Only list suggestions and let the user decide.
+
+## Step 7: Refresh the knowledge graph (companion)
+
+`/update-codemaps` also refreshes the graphify knowledge graph so both stay
+current from one command. After writing the codemaps:
+
+- Invoke the **`graphify`** skill on the repo (full pipeline: AST extraction →
+  build → cluster → report + HTML). This is AST-only on code repos (no API
+  key, no network). Skip the semantic pass for docs/papers/images per the
+  graphify skill's guidance.
+- If the `graphify` skill is disabled in settings (`skillOverrides.graphify:
+  off`), either enable it or run the pipeline manually via the `graphifyy`
+  Python package (detect → extract → build_from_json → export). The Stop hook
+  `nudge-codemaps-stale.sh` tells the LLM "Run /update-codemaps (it also runs
+  /graphify)" — this step is what makes that claim true.

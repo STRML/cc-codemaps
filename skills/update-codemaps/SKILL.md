@@ -1,25 +1,39 @@
 ---
 name: update-codemaps
-description: "Regenerate token-lean architecture maps in codemaps/. Auto-detects project language, scans codebase structure, writes maps that load into context at session start."
+description: "Generate or incrementally refresh token-lean architecture codemaps in codemaps/ so coding agents find files, seams, and invariants on turn 1 without grepping the whole repo. Use when codemaps/ is missing, stale (>5 commits or structural changes), or the user invokes /update-codemaps."
 user_invocable: true
 ---
 
 # Update Codemaps
 
-Regenerate the token-lean architecture maps in `codemaps/` from the current state of the codebase. These maps are loaded at session start and directly affect correctness of future edits.
+Generate or incrementally update compact, agent-first architecture maps in `codemaps/`.
 
-## Step 1: Detect Project Language & Structure
+Codemaps do **not** auto-load magically: agents only read them when `codemaps/architecture.md` is tiny, fast to scan on turn 1, pointed to from the top of `CLAUDE.md`/`AGENTS.md`, and visibly fresh (`Base commit` matches recent `HEAD`).
 
-Read `CLAUDE.md` and `README.md` to identify:
-- Primary language(s) and framework(s)
-- Build system and entry points
-- Source directory layout
-- Test framework
+## Hard Size Budgets
 
-**Fallback**: If docs are missing or don't mention the language, scan for build system markers:
+Every map must stay strictly under these caps (verify with `wc -l` and `du -ch codemaps/*.md`):
+
+| Target | Cap | Purpose |
+|--------|-----|---------|
+| `codemaps/architecture.md` | **<= 120 lines (~5 KB)** | Always-read entry point: commands, task routing table, map index, high-level flow, key invariants |
+| Each subsystem map (`<name>.md`) | **<= 180 lines (~8 KB)** | Loaded on demand only when editing that subsystem |
+| Total `codemaps/` directory | **<= 40 KB** (<= 80 KB monorepo) | Prevents 200 KB dumps that agents skip |
+
+If a map approaches its cap, cut leaf file inventories and boilerplate first - never compress the task routing table or invariants.
+
+## Step 1: Check Mode (Incremental vs Full) & Detect Languages
+
+1. Capture current short commit: `git rev-parse --short HEAD`.
+2. **Incremental mode (default when `codemaps/architecture.md` already exists):**
+   - Read the `Base commit: <sha>` header from `codemaps/architecture.md`.
+   - If `<sha>` is a valid ancestor of `HEAD`, run `git diff --stat <sha>..HEAD` and `git diff --name-status <sha>..HEAD`.
+   - Only re-scan and update the subsystem maps whose source paths changed (plus `architecture.md` if layout, commands, entry points, or invariants changed). Update `Generated` and `Base commit` on touched maps; leave untouched maps alone unless they violate size budgets or have dead paths.
+   - If no `Base commit` header exists, or >40% of source files changed, run a full regeneration.
+3. **Detect languages & structure:** read `CLAUDE.md`/`AGENTS.md` and `README.md`, falling back to build markers:
 
 | Marker file | Language |
-|------------|----------|
+|-------------|----------|
 | `package.json`, `tsconfig.json` | TypeScript/JavaScript |
 | `Cargo.toml` | Rust |
 | `go.mod` | Go |
@@ -28,85 +42,89 @@ Read `CLAUDE.md` and `README.md` to identify:
 | `composer.json`, `wp-content/` | PHP |
 | `pom.xml`, `build.gradle`, `build.gradle.kts` | Java/Kotlin |
 | `Gemfile`, `config.ru` | Ruby |
-| `Package.swift`, `*.xcodeproj` | Swift |
+| `Package.swift`, `project.yml`, `*.xcodeproj` | Swift |
 | `*.sln`, `*.csproj` | C# / .NET |
 | `init.lua`, `*.rockspec` | Lua |
 
-Then load the matching language reference(s) from `references/` for language-specific guidance on what to capture and which tools to use. Available references: `typescript.md`, `cpp.md`, `python.md`, `rust.md`, `golang.md`, `php.md`, `java.md`, `ruby.md`, `swift.md`, `csharp.md`, `lua.md`. Load only the ones that apply.
+Load only the matching reference(s) from `references/` (`typescript.md`, `cpp.md`, `python.md`, `rust.md`, `golang.md`, `php.md`, `java.md`, `ruby.md`, `swift.md`, `csharp.md`, `lua.md`).
 
-For multi-language projects (e.g., a C++ firmware repo with a Rust TUI tool), load all relevant references. Create one `architecture.md` for the overall system, with separate per-subsystem files named by component (e.g., `firmware.md`, `viz.md`) rather than generic names.
+## Step 2: Choose Codemap Files (and Prune Stale Ones)
 
-## Step 2: Decide Which Codemap Files to Generate
-
-Based on the project structure, choose which files to create in `codemaps/`. Common patterns:
+Create `codemaps/architecture.md` always, plus **only** the subsystem maps the repo genuinely needs (typically 2-5 files total). Prefer domain/subsystem names (`transport.md`, `terminal.md`, `chat.md`, `firmware.md`) over generic buckets when the repo has clear subsystems:
 
 | File | When |
 |------|------|
-| `architecture.md` | Always. System overview, module graph, build envs, data flow |
-| `backend.md` or `firmware.md` | Per-module breakdown with key functions/classes |
-| `frontend.md` | Only for projects with a frontend (React, Vue, etc.) |
-| `data.md` | Core types, schemas, constants, config objects |
-| `integrations.md` | External APIs, third-party SDKs |
-| `workers.md` | Background jobs, queues, cron tasks |
+| `architecture.md` | Always. Commands, task router, subsystem index, system flow, load-bearing invariants |
+| `<subsystem>.md` (or `backend.md` / `firmware.md`) | Subsystem internals: key types, state machines, wire protocols, hot paths |
+| `frontend.md` / `ui.md` | UI view hierarchy, navigation, state stores |
+| `data.md` | Core models, persistence schemas, wire types, config |
+| `integrations.md` | External APIs, third-party SDKs, host helpers/plugins |
 
-Don't create files that don't apply. A C++ firmware project has no `frontend.md`. A static site has no `workers.md`.
+Delete any existing `codemaps/*.md` file whose subsystem no longer exists.
 
-**Pruning**: If `codemaps/` already exists, check for files that no longer match the project structure (e.g., a `frontend.md` for a project that dropped its frontend). Delete stale files to prevent future sessions from loading outdated context.
+## Step 3: Scan Only Structural Signals
 
-## Step 3: Scan the Codebase
+Use symbol overviews, build manifests, and directory trees (`tree`, `rg` on public types/routes/entry points). Do not read every file line-by-line; scan ~15-20 high-leverage files per map.
 
-Use the techniques from the loaded language reference(s):
-- Read directory structure (`tree`)
-- Read headers/interfaces/types for public API surface
-- Read build config for environments and flags
-- Read existing codemaps to understand current format
+Tool fallbacks: if a language reference suggests optional AST tools (`ts-morph`, `madge`, `cargo modules`) that are not installed, fall back to `rg` and targeted reads. Never install tools or run commands that write extra files into the repo.
 
-Don't read every file line-by-line. Use symbol overviews, function signatures, and structural analysis. Limit scanning to ~20 key files per codemap — if the project has more modules, focus on top-level ones and note uncovered areas.
+## Step 4: Write Agent-First Codemaps
 
-**Tool fallbacks**: Language references suggest specialized tools (ts-morph, madge, cargo modules). If these aren't installed, fall back to standard tools (tree, grep, file reads). Never attempt to install tools or run commands with side effects (e.g., `npx madge --image` writes to the repo — skip it).
+Every file MUST start with this exact header so humans, agents, and staleness hooks can verify freshness in O(1):
 
-## Step 4: Write the Codemaps
-
-Every codemap file starts with:
-```
-> Generated: YYYY-MM-DD | Token-lean format for LLM context
+```markdown
+> Generated: YYYY-MM-DD | Base commit: <short-sha> | Token-lean codemap
 ```
 
-Rules:
-- **Token-lean**: tables, code blocks, ASCII diagrams. No filler prose
-- **Accuracy over coverage**: only document what you verified by reading code
-- **Preserve existing format**: if codemaps already exist, match their section structure unless it needs to change
-- **Constants and types**: pull actual values from source, not from memory
-- **Codemaps are fully generated**: user edits will be overwritten on the next run. Add project-specific notes to CLAUDE.md, not codemaps
-- **Size target**: aim for under 200 lines per codemap file
+### Required Layout for `codemaps/architecture.md` (<= 120 lines)
 
-## Step 5: Diff and Report
+Put the highest-value agent answers at the **top** of the file:
 
-After writing, diff each file against the previous version. Report what changed: new sections, removed sections, updated values.
+1. **One-line summary:** What the repo builds, primary language(s)/runtime, and entry point(s).
+2. **`## Commands`** (table, 3-6 rows): Exact build, test, lint, and run commands.
+3. **`## Where to Edit`** (table, 6-12 rows): `Task / Symptom | Start Here (file::Symbol) | Subsystem Map`. This is the #1 section agents use to skip blind grepping.
+4. **`## Codemaps Index`** (table): `File | Lines / KB | Read when...` covering every sibling map in `codemaps/`.
+5. **`## System Flow`** (compact ASCII diagram, <= 25 lines): End-to-end data/control flow from entry to persistence/network/UI.
+6. **`## Invariants & Seams`** (3-8 bullets): Load-bearing contracts, threading/actor boundaries, and non-obvious traps (`file::Symbol`).
 
-If any file is being created for the first time or deleted, note it. For updates, show the diff summary. Always proceed — the user can review the git diff and revert if needed.
+### Rules for All Codemap Files
 
-## Step 6: Suggest Documentation Updates
+- **Token-lean:** Tables, code blocks, and tight ASCII diagrams. Zero filler prose ("This module is responsible for...").
+- **Prefer `path/to/file.ext::Symbol` over brittle `:line` numbers** (line numbers rot on every commit; symbol names stay greppable).
+- **Verified facts only:** Every file path, symbol name, env var, and default value must be verified from source.
+- **Anti-bloat (explicitly exclude):**
+  - Leaf-by-leaf listings of trivial helpers, tests, or generated files
+  - Ephemeral issue/PR numbers or changelog prose (belongs in git log)
+  - Hardcoded volatile counts ("74 tunables") that go stale on the next PR
+  - Duplicating full rules already enforced in `CLAUDE.md`/`AGENTS.md`
 
-After updating codemaps, **suggest** (do not automatically apply) documentation changes:
+## Step 5: Self-Verify (Mandatory Gate)
 
-1. If `CLAUDE.md` duplicates architecture details that now live in codemaps, list the sections that could be replaced with references (e.g., "The Module Dependency Graph in CLAUDE.md duplicates codemaps/architecture.md — consider replacing with a link").
-2. If `README.md` doesn't mention codemaps, suggest adding a line.
-3. Principle: architecture details live in codemaps, constraints and rules live in CLAUDE.md, setup instructions live in README.md.
+Before reporting completion, verify all generated/updated maps:
 
-**Do NOT modify CLAUDE.md or README.md without explicit user approval.** These files are hand-curated and authoritative. Codemaps are generated derivatives. Only list suggestions and let the user decide.
+1. **Path check:** Every relative source path referenced in `codemaps/*.md` exists on disk (fix or drop any hallucinated/renamed path).
+2. **Budget check:** Print `wc -l codemaps/*.md` and `du -ch codemaps/*.md`. Trim any file that exceeds its line cap (120 for `architecture.md`, 180 for subsystem maps).
+3. **Index check:** Every `.md` file in `codemaps/` (besides `architecture.md`) appears in `architecture.md`'s `## Codemaps Index` with accurate line/KB numbers.
+4. **Diff summary:** Show `git status --short codemaps/` and `git diff --stat codemaps/`.
 
-## Step 7: Refresh the knowledge graph (companion)
+## Step 6: Wire Agent Discovery in `CLAUDE.md` / `AGENTS.md`
 
-`/update-codemaps` also refreshes the graphify knowledge graph so both stay
-current from one command. After writing the codemaps:
+Telemetry shows codemaps are read **2x-4x more often** when `CLAUDE.md`/`AGENTS.md` puts a pointer in the first 25 lines.
 
-- Invoke the **`graphify`** skill on the repo (full pipeline: AST extraction →
-  build → cluster → report + HTML). This is AST-only on code repos (no API
-  key, no network). Skip the semantic pass for docs/papers/images per the
-  graphify skill's guidance.
-- If the `graphify` skill is disabled in settings (`skillOverrides.graphify:
-  off`), either enable it or run the pipeline manually via the `graphifyy`
-  Python package (detect → extract → build_from_json → export). The Stop hook
-  `nudge-codemaps-stale.sh` tells the LLM "Run /update-codemaps (it also runs
-  /graphify)" — this step is what makes that claim true.
+- Check whether the repo's `CLAUDE.md` or `AGENTS.md` links to `codemaps/architecture.md`.
+- **Do NOT overwrite hand-curated prose in `CLAUDE.md` or `README.md` without approval.**
+- If no pointer exists yet, output this exact ready-to-paste snippet for the top of `CLAUDE.md` / `AGENTS.md` (and list any redundant architecture sections that could be replaced by a link):
+
+```markdown
+## Codemaps
+Before exploring or editing code, read `codemaps/architecture.md` first, then only the subsystem map matching your task. Refresh with `/update-codemaps` after structural changes.
+```
+
+## Step 7: Refresh Knowledge Graph (Code Repos Only)
+
+If this is a **real code repo** (dense import/call edges in Swift, TS/JS, Python, Rust, Go, C/C++, PHP, Java, etc.) and `graphify` is installed:
+
+- Skip doc/shell/config-only repos (AST graphs there produce markdown-heading noise; codemaps alone win).
+- Ensure `.graphifyignore` excludes vendored/generated code and `docs/`, `codemaps/`, `*.md`.
+- Run `graphify update . --max-workers 1` (AST-only, local, sandbox-safe, ~2-15 s, zero tokens). Never pass `--backend` on sensitive repos.
+- If `graphify` is not installed, note it in one line and continue.

@@ -1,5 +1,7 @@
 # cc-codemaps
 
+> **Moved:** `update-codemaps` now lives in [`STRML/agent-skills/skills/update-codemaps`](https://github.com/STRML/agent-skills/tree/main/skills/update-codemaps). This repo is archived.
+
 Agent-first architecture codemap generator for Claude Code, Antigravity (`agy`), Codex, and OMP. Generates compact, verified maps in `codemaps/` so coding agents find the right files, seams, and invariants on turn 1 instead of blindly grepping the codebase.
 
 ## Install
